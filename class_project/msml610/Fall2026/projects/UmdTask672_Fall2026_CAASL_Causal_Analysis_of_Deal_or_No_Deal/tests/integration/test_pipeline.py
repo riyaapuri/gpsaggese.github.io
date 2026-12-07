@@ -4,11 +4,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from analysis import run_analysis
-from build_dataset import build_dataset
-from cleaner import clean
-from features import build_features
-from load_zbw import load_zbw
+from src.analysis import run_analysis
+from src.build_dataset import build_dataset
+from src.cleaner import clean
+from src.features import build_features
+from src.load_zbw import load_zbw
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -71,3 +71,70 @@ def test_real_data_analysis_converges(pipeline_stages):
     assert result.nobs == 1845
     assert np.isfinite(result.params).all()
     assert np.isfinite(result.bse).all()
+
+
+@pytest.fixture(scope="module")
+def prepared_baseline(tmp_path_factory):
+    from src.pipelines.evaluate_humans import run_prepare
+
+    root = Path(__file__).resolve().parents[2]
+    config = {
+        "series": [2.0, 3.0, 3.1], "seed": 42,
+        "output_dir": str(tmp_path_factory.mktemp("baseline")), "stages": ["prepare"], "tol": 1e-6,
+    }
+    return run_prepare(config, root / "data/raw/zbw/deal-data.txt")
+
+
+def test_prepare_real_data_reconciliation_identity(prepared_baseline, pipeline_stages):
+    import pandas as pd
+
+    counts = pd.read_csv(prepared_baseline / "stage_counts.csv").set_index("stage")
+    exclusions = pd.read_csv(prepared_baseline / "exclusions.csv")
+    raw, cleaned, reconstructed, _, offers = pipeline_stages
+    series_rows = raw.loc[raw["series_id"].isin([2., 3., 3.1])]
+    frames = [raw, series_rows, cleaned, reconstructed, offers]
+    stages = ["raw", "series_filter", "special_show", "reconstruction", "offers"]
+    for before, after, stage in zip(frames, frames[1:], stages[1:]):
+        excluded = exclusions.loc[exclusions["stage"].eq(stage), "show_id"]
+        assert set(before["show_id"]) == set(after["show_id"]) | set(excluded)
+        assert set(after["show_id"]).isdisjoint(excluded)
+        removed_rows = before.merge(after[["show_id", "round"]], how="left", indicator=True, on=["show_id", "round"])["_merge"].eq("left_only").sum()
+        assert len(before) == len(after) + removed_rows
+        assert counts.loc[stage, "rows"] == len(after)
+        assert counts.loc[stage, "shows"] == after["show_id"].nunique()
+    assert counts.loc["raw", "shows"] == counts.loc["offers", "shows"] + len(exclusions)
+    sample_ids = pd.read_csv(prepared_baseline / "sample_ids.csv")
+    pd.testing.assert_frame_equal(sample_ids, offers[["show_id", "round"]].reset_index(drop=True), check_dtype=False)
+
+
+def test_prepare_regression_2136_offers_291_shows(prepared_baseline):
+    import pandas as pd
+
+    features = pd.read_csv(prepared_baseline / "features.csv")
+    assert len(features) == 2136
+    assert features["show_id"].nunique() == 291
+
+
+@pytest.mark.parametrize("source", ["memory", "csv"])
+def test_ev_validation_preserves_real_board_mean_decisions(pipeline_stages, prepared_baseline, source):
+    import pandas as pd
+    from src.strategies.ev_strategy import apply_ev_strategy
+
+    features = pipeline_stages[-1]
+    if source == "csv":
+        features = pd.read_csv(prepared_baseline / "features.csv")
+    original = features.copy(deep=True)
+    board_means = pipeline_stages[-1]["board_list"].map(np.mean).to_numpy()
+    expected = (features["bank_offer"].to_numpy() >= board_means).astype(int)
+
+    result = apply_ev_strategy(features)
+
+    np.testing.assert_array_equal(result["ev_strategy"].to_numpy(), expected)
+    pd.testing.assert_frame_equal(features, original)
+
+
+def test_baseline_v1_preserves_feature_table_and_sample_ids(prepared_baseline, pipeline_stages):
+    expected = pipeline_stages[-1]
+    expected = expected.assign(offer_above_board_max=expected["bank_offer"] > expected["board_max"])
+    assert (prepared_baseline / "features.csv").read_text() == expected.to_csv(index=False)
+    assert (prepared_baseline / "sample_ids.csv").read_text() == expected[["show_id", "round"]].to_csv(index=False)
