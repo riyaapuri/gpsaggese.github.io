@@ -1,4 +1,4 @@
-"""Prepare the cleaned baseline and save its audit artifacts."""
+"""Prepare and optionally evaluate human decisions with audited run artifacts."""
 
 import argparse
 from datetime import datetime, timezone
@@ -8,11 +8,15 @@ import math
 from pathlib import Path
 import subprocess
 
+import numpy as np
 import pandas as pd
 
 from src.build_dataset import build_dataset
 from src.cleaner import clean
-from src.evaluation.human_decisions import validate_decision_rows
+from src.evaluation.human_decisions import (
+    accepted_offer_shortfalls, compare_decisions, offer_ev_by_round, validate_decision_rows,
+)
+from src.evaluation.uncertainty import bootstrap_summary, make_indices
 from src.features import build_features
 from src.load_zbw import load_zbw
 from src.strategies.ev_strategy import validate_tolerance
@@ -25,9 +29,10 @@ STAGE = "stage"
 REASON = "reason"
 CONFIG_KEYS = {
     "series", "seed", "output_dir", "stages", "tol", "sample_policy",
-    "exclude_special_show_flags", "raw_path", "bootstrap_reps",
+    "exclude_special_show_flags", "raw_path", "bootstrap_reps", "min_group_n",
 }
 REQUIRED_CONFIG_KEYS = {"seed", "output_dir", "stages", "tol"}
+EVALUATION_ARTIFACTS = ("decision_comparison", "accepted_offer_shortfalls", "offer_ev_by_round", "summary")
 
 
 def resolve_config(config: dict) -> dict:
@@ -44,7 +49,7 @@ def resolve_config(config: dict) -> dict:
     config = {
         "sample_policy": policy, "series": [2.0, 3.0, 3.1],
         "exclude_special_show_flags": [1, 2, 3],
-        "raw_path": "data/raw/zbw/deal-data.txt", "bootstrap_reps": 2000, **config,
+        "raw_path": "data/raw/zbw/deal-data.txt", "bootstrap_reps": 2000, "min_group_n": 20, **config,
     }
     series = config["series"]
     if (not isinstance(series, list) or not series
@@ -63,10 +68,12 @@ def resolve_config(config: dict) -> dict:
         raise ValueError("seed must be a nonnegative integer")
     if type(config["bootstrap_reps"]) is not int or config["bootstrap_reps"] <= 0:
         raise ValueError("bootstrap_reps must be a positive integer")
+    if type(config["min_group_n"]) is not int or config["min_group_n"] <= 0:
+        raise ValueError("min_group_n must be a positive integer")
     if not isinstance(config["output_dir"], str) or not config["output_dir"].strip():
         raise ValueError("output_dir must be a nonempty string")
-    if config["stages"] != ["prepare"]:
-        raise ValueError('stages must be ["prepare"]')
+    if config["stages"] not in (["prepare"], ["prepare", "evaluate"]):
+        raise ValueError('stages must be ["prepare"] or ["prepare", "evaluate"]')
     validate_tolerance(config["tol"])
     return config
 
@@ -81,7 +88,7 @@ def load_audited_run(run_dir: str | Path) -> tuple[pd.DataFrame, dict]:
     """Load features and configuration from one explicitly selected completed run."""
     run_dir = Path(run_dir)
     manifest = json.loads((run_dir / "manifest.json").read_text())
-    if (manifest.get("status") != "complete"
+    if (manifest.get("status") not in ("complete", "failed")
             or manifest.get("stages", {}).get("prepare") != "complete"):
         raise ValueError(f"Run is not a completed preparation: {run_dir}")
     config_path = run_dir / "config.json"
@@ -150,6 +157,21 @@ def _prepare(raw: pd.DataFrame, config: dict) -> tuple:
     return features, exclusions, counts
 
 
+def evaluate_tables(features: pd.DataFrame, config: dict) -> dict[str, pd.DataFrame]:
+    """Return validated evaluation artifacts using one seeded eligible-show draw matrix."""
+    config = resolve_config(config)
+    comparison = compare_decisions(features, tol=config["tol"])
+    shortfalls = accepted_offer_shortfalls(features, tol=config["tol"])
+    idx = (make_indices(len(shortfalls), config["bootstrap_reps"], config["seed"])
+           if len(shortfalls) else np.empty((config["bootstrap_reps"], 0), dtype=int))
+    return {
+        "decision_comparison": comparison,
+        "accepted_offer_shortfalls": shortfalls,
+        "offer_ev_by_round": offer_ev_by_round(features),
+        "summary": bootstrap_summary(comparison, shortfalls, idx, config["min_group_n"], tol=config["tol"]),
+    }
+
+
 def _git_state() -> tuple[str, bool | str]:
     try:
         root = Path(__file__).resolve().parents[2]
@@ -167,7 +189,7 @@ def _git_state() -> tuple[str, bool | str]:
 
 
 def run_prepare(config: dict, raw_path: str | Path) -> Path:
-    """Run preparation and return the unique directory containing its audit trail."""
+    """Run requested stages and return the unique directory containing their audit trail."""
     config = resolve_config(config)
     config["raw_path"] = str(raw_path)
     config_bytes = (json.dumps(config, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
@@ -182,6 +204,8 @@ def run_prepare(config: dict, raw_path: str | Path) -> Path:
             "sample_ids": "sample_ids.csv", "manifest": "manifest.json",
         }.items()
     }
+    if "evaluate" in config["stages"]:
+        artifacts.update({name: str(run_dir / f"{name}.csv") for name in EVALUATION_ARTIFACTS})
     manifest = {
         "git_commit": "unknown", "dirty": "unknown", "raw_sha256": None,
         "config_sha256": config_hash, "status": "running",
@@ -195,6 +219,7 @@ def run_prepare(config: dict, raw_path: str | Path) -> Path:
     }
     manifest_path = Path(artifacts["manifest"])
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    current_stage = "prepare"
     try:
         Path(artifacts["config"]).write_bytes(config_bytes)
         manifest["git_commit"], manifest["dirty"] = _git_state()
@@ -204,20 +229,31 @@ def run_prepare(config: dict, raw_path: str | Path) -> Path:
         exclusions.to_csv(artifacts["exclusions"], index=False)
         counts.to_csv(artifacts["stage_counts"], index=False)
         features[[SHOW_ID, ROUND]].to_csv(artifacts["sample_ids"], index=False)
-        manifest["status"] = "complete"
         manifest["stages"]["prepare"] = "complete"
+        if "evaluate" in config["stages"]:
+            current_stage = "evaluate"
+            manifest["stages"]["evaluate"] = "running"
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+            tables = evaluate_tables(features, config)
+            for name, table in tables.items():
+                table.to_csv(artifacts[name], index=False)
+            missing = [name for name in EVALUATION_ARTIFACTS if not Path(artifacts[name]).is_file()]
+            if missing:
+                raise ValueError(f"evaluate: {len(missing)} missing artifacts: {missing}")
+            manifest["stages"]["evaluate"] = "complete"
+        manifest["status"] = "complete"
         manifest["end_time"] = datetime.now(timezone.utc).isoformat()
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     except Exception as error:
         manifest.update(status="failed", error=str(error), end_time=datetime.now(timezone.utc).isoformat())
-        manifest["stages"]["prepare"] = "failed"
+        manifest["stages"][current_stage] = "failed"
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         raise
     return run_dir
 
 
 def main() -> None:
-    """Parse the configuration path and run baseline preparation."""
+    """Parse the configuration path and run its requested stages."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     args = parser.parse_args()

@@ -153,3 +153,63 @@ def test_e2_bootstrap_estimates_match_f7_on_real_eligible_shows(pipeline_stages)
             expected[["signed_mean", "signed_median", "share_below_ev"]].to_numpy(dtype=float),
             rtol=0, atol=1e-6,
         )
+
+
+def test_reviewed_baseline_counts_cells_and_point_estimates(pipeline_stages):
+    from src.evaluation.human_decisions import (
+        accepted_offer_shortfalls, compare_decisions, summarize_decisions, summarize_shortfalls,
+    )
+    from src.pipelines.evaluate_humans import load_config
+
+    config = load_config(Path(__file__).resolve().parents[2] / "configs/baseline.json")
+    comparison = compare_decisions(pipeline_stages[-1], tol=config["tol"])
+    overall = summarize_decisions(comparison).query('scope == "overall"').iloc[0]
+    count_columns = [
+        "offers", "shows", "agree_deal_count", "agree_no_deal_count",
+        "accept_below_ev_count", "reject_at_or_above_ev_count",
+        "agree_deal_tie_count", "reject_at_or_above_ev_tie_count",
+    ]
+    assert overall[count_columns].tolist() == [2136, 291, 72, 1780, 169, 115, 3, 5]
+    rate_columns = [
+        "always_no_deal_agreement_rate", "offer_weighted_disagreement_rate",
+        "mean_within_show_disagreement_rate",
+    ]
+    assert overall[rate_columns].to_numpy(dtype=float) == pytest.approx(
+        [0.8871722846441947, 0.13295880149812733, 0.1397029945999018], rel=1e-9, abs=0,
+    )
+    shortfalls = accepted_offer_shortfalls(pipeline_stages[-1], tol=config["tol"])
+    assert len(shortfalls) == 291 and shortfalls.accepted.sum() == 241
+    assert (~shortfalls.accepted).sum() == 50
+    flagged = comparison.loc[comparison.offer_above_board_max, "show_id"].unique()
+    assert set(flagged) == {4}
+    sensitivity = shortfalls.loc[~shortfalls.show_id.isin(flagged)]
+    assert len(sensitivity) == 290 and sensitivity.accepted.sum() == 240
+    assert (~sensitivity.accepted).sum() == 50
+    pooled = summarize_shortfalls(shortfalls, tol=config["tol"]).query('group_by == "all"').set_index("sample")
+    assert pooled.loc["all", ["signed_mean", "signed_median", "share_below_ev"]].to_numpy(dtype=float) == pytest.approx(
+        [4975.105680246448, 2922., 0.7012448132780082], rel=1e-9, abs=0,
+    )
+    assert pooled.loc["excluding_flagged", ["signed_mean", "share_below_ev"]].to_numpy(dtype=float) == pytest.approx(
+        [4997.445703914142, 0.7041666666666667], rel=1e-9, abs=0,
+    )
+    early_positive_share = (shortfalls.loc[shortfalls["round"].between(3, 6), "positive_shortfall"].sum()
+                            / shortfalls["positive_shortfall"].sum())
+    assert early_positive_share == pytest.approx(0.5956743611371756, rel=1e-9, abs=0)
+
+
+@pytest.mark.superslow
+def test_reviewed_pooled_bootstrap_bounds(pipeline_stages):
+    from src.pipelines.evaluate_humans import evaluate_tables, load_config
+
+    config = load_config(Path(__file__).resolve().parents[2] / "configs/baseline.json")
+    assert config["seed"] == 42 and config["bootstrap_reps"] == 2000
+    summary = evaluate_tables(pipeline_stages[-1], config)["summary"]
+    assert len(summary) == 100
+    assert summary.groupby("sample").size().to_dict() == {"all": 50, "excluding_flagged": 50}
+    pooled = summary.query('sample == "all" and group_by == "all"').set_index("statistic")
+    assert pooled.loc["signed_mean", ["lower", "upper"]].to_numpy(dtype=float) == pytest.approx(
+        [4154.94, 5833.90], rel=.03, abs=0,
+    )
+    median = pooled.loc["signed_median"]
+    assert np.isfinite([median.lower, median.estimate, median.upper]).all()
+    assert median.lower <= median.estimate <= median.upper
