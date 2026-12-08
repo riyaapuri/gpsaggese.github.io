@@ -30,7 +30,6 @@ def test_human_decision_notebook_smoke(tmp_path, monkeypatch, has_offers):
     notebook = json.loads(notebook_path.read_text())
     namespace = {"CONFIG_PATH": config_path}
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
     for index, cell in enumerate(notebook["cells"]):
@@ -57,16 +56,15 @@ def test_human_decision_notebook_smoke(tmp_path, monkeypatch, has_offers):
     pooled_shortfalls = shortfall_summary.loc[shortfall_summary["group_by"].eq("all")]
     assert pooled_shortfalls["n"].tolist() == ([3, 2] if has_offers else [0, 0])
     assert pooled_shortfalls["never_accepting_shows"].eq(0).all()
-    if has_offers:
-        from src.evaluation.uncertainty import bootstrap_e2, make_indices
+    from src.pipelines.evaluate_humans import evaluate_tables
 
-        pd.testing.assert_frame_equal(
-            namespace["e2_uncertainty"],
-            bootstrap_e2(sf, make_indices(len(sf), config["bootstrap_reps"], config["seed"]), tol=config["tol"]),
-        )
-    else:
-        assert namespace["e2_uncertainty"] is None
-        assert namespace["e2_bootstrap_indices"] is None
+    pd.testing.assert_frame_equal(
+        namespace["interval_summary"],
+        evaluate_tables(namespace["validated_decisions"], namespace["resolved_config"])["summary"],
+    )
+    if not has_offers:
+        assert namespace["interval_summary"][["estimate", "lower", "upper"]].isna().all().all()
+        assert namespace["interval_summary"].reason.eq("n<min_group_n").all()
     counts_all = namespace["acceptance_counts_all"]
     counts_unflagged = namespace["acceptance_counts_excluding_flagged"]
     assert counts_all.index.name == "series_id"
