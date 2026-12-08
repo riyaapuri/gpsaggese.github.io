@@ -60,8 +60,6 @@ def test_human_decision_notebook_smoke(tmp_path, monkeypatch, has_offers):
     if has_offers:
         from src.evaluation.uncertainty import bootstrap_e2, make_indices
 
-        assert namespace["e2_uncertainty"].shape == (3, 5)
-        assert namespace["e2_uncertainty"]["statistic"].tolist() == ["signed_mean", "signed_median", "share_below_ev"]
         pd.testing.assert_frame_equal(
             namespace["e2_uncertainty"],
             bootstrap_e2(sf, make_indices(len(sf), config["bootstrap_reps"], config["seed"]), tol=config["tol"]),

@@ -25,7 +25,6 @@ def show_shortfalls():
 def test_indices_use_local_generator_and_are_repeatable():
     first = make_indices(5, 7, 42)
     np.testing.assert_array_equal(first, make_indices(5, 7, 42))
-    np.testing.assert_array_equal(first, np.random.default_rng(42).integers(0, 5, size=(7, 5)))
     assert first.shape == (7, 5)
     assert not np.array_equal(first, make_indices(5, 7, 43))
 
@@ -99,28 +98,31 @@ def test_acceptor_denominator_varies_and_zero_draw_is_counted():
     assert result.dropped == 1
 
 
-@pytest.mark.parametrize("case", range(200))
-def test_median_exactly_matches_brute_force_on_random_small_cases(case):
-    rng = np.random.default_rng(case)
-    n = int(rng.integers(1, 7))
-    values = rng.normal(size=n) if case % 2 else rng.integers(-3, 4, size=n).astype(float)
-    mask = rng.random(n) < .6
-    values[~mask] = np.nan
-    indices = rng.integers(0, n, size=(7, n))
-    brute = []
-    for draw in indices:
-        sampled = values[draw][mask[draw]]
-        direct = np.median(sampled) if len(sampled) else np.nan
-        single = bootstrap_median(values, mask, draw[None, :])
-        np.testing.assert_equal([single.lower, single.upper], [direct, direct])
-        assert single.dropped == int(not len(sampled))
-        brute.append(direct)
-    valid = np.array(brute)[~np.isnan(brute)]
-    result = bootstrap_median(values, mask, indices)
-    np.testing.assert_equal(result.estimate, np.median(values[mask]) if mask.any() else np.nan)
-    expected = np.percentile(valid, [2.5, 97.5], method="linear") if len(valid) else [np.nan, np.nan]
-    np.testing.assert_array_equal([result.lower, result.upper], expected)
-    assert result.dropped == int(np.isnan(brute).sum())
+def test_median_exactly_matches_brute_force_on_random_small_cases():
+    for case in range(200):
+        try:
+            rng = np.random.default_rng(case)
+            n = int(rng.integers(1, 7))
+            values = rng.normal(size=n) if case % 2 else rng.integers(-3, 4, size=n).astype(float)
+            mask = rng.random(n) < .6
+            values[~mask] = np.nan
+            indices = rng.integers(0, n, size=(7, n))
+            brute = []
+            for draw in indices:
+                sampled = values[draw][mask[draw]]
+                direct = np.median(sampled) if len(sampled) else np.nan
+                single = bootstrap_median(values, mask, draw[None, :])
+                np.testing.assert_equal([single.lower, single.upper], [direct, direct])
+                assert single.dropped == int(not len(sampled))
+                brute.append(direct)
+            valid = np.array(brute)[~np.isnan(brute)]
+            result = bootstrap_median(values, mask, indices)
+            np.testing.assert_equal(result.estimate, np.median(values[mask]) if mask.any() else np.nan)
+            expected = np.percentile(valid, [2.5, 97.5], method="linear") if len(valid) else [np.nan, np.nan]
+            np.testing.assert_array_equal([result.lower, result.upper], expected)
+            assert result.dropped == int(np.isnan(brute).sum())
+        except AssertionError as error:
+            raise AssertionError(f"seed={case}: {error}") from error
 
 
 def test_chunk_boundaries_do_not_change_results(monkeypatch):
@@ -184,13 +186,15 @@ def test_wrapper_supports_excluding_flagged_frame(show_shortfalls):
 
 
 @pytest.mark.parametrize("idx", [np.array([0, 1]), np.zeros((0, 2), dtype=int), np.array([[0]]), np.array([[0., 1.]]), np.array([[False, True]]), np.array([[0, 2]]), np.array([[-1, 1]])])
-@pytest.mark.parametrize("engine", ["ratio", "median"])
-def test_engines_reject_invalid_indices(idx, engine):
+@pytest.mark.parametrize("engine", ["ratio", "median", "wrapper"])
+def test_engines_reject_invalid_indices(idx, engine, show_shortfalls):
     with pytest.raises(ValueError, match="idx"):
         if engine == "ratio":
             bootstrap_ratio([2., 8.], [1., 1.], idx)
-        else:
+        elif engine == "median":
             bootstrap_median([2., 8.], [True, True], idx)
+        else:
+            bootstrap_e2(show_shortfalls.iloc[:2], idx)
 
 
 @pytest.mark.parametrize("num,den,name", [
@@ -206,19 +210,23 @@ def test_ratio_rejects_invalid_vectors(num, den, name):
 @pytest.mark.parametrize("values,mask,name", [
     ([1.], [1], "mask"), ([1.], [[True]], "mask"), ([1.], [], "mask"),
     ([np.nan], [True], "values"), ([np.inf], [False], "values"),
+    ([[1.]], [True], "values"), (["1"], [True], "values"),
+    ([1j], [True], "values"),
 ])
 def test_median_rejects_invalid_vectors(values, mask, name):
     with pytest.raises(ValueError, match=name):
         bootstrap_median(values, mask, np.array([[0]]))
 
 
-@pytest.mark.parametrize("engine", ["ratio", "median"])
-def test_empty_show_population_raises(engine):
+@pytest.mark.parametrize("engine", ["ratio", "median", "wrapper"])
+def test_empty_show_population_raises(engine, show_shortfalls):
     with pytest.raises(ValueError, match="n_shows"):
         if engine == "ratio":
             bootstrap_ratio([], [], np.zeros((2, 0), dtype=int))
-        else:
+        elif engine == "median":
             bootstrap_median([], np.array([], dtype=bool), np.zeros((2, 0), dtype=int))
+        else:
+            bootstrap_e2(show_shortfalls.iloc[:0], np.zeros((2, 0), dtype=int))
 
 
 def test_shared_indices_support_paired_comparisons_without_mutation():
@@ -268,3 +276,24 @@ def test_chunked_engines_accept_readonly_unsigned_indices_without_mutation(monke
     assert ratio.estimate == median.estimate == 5.
     assert ratio.dropped == median.dropped == 0
     np.testing.assert_array_equal(indices, original)
+
+
+@pytest.mark.parametrize("case", ["draw", "original"])
+def test_median_overflow_raises_instead_of_dropping_draws(case):
+    maximum = np.finfo(float).max
+    if case == "draw":
+        values, indices, message = [-maximum, 0., maximum, maximum], [[2, 2, 2, 2]], "draws: 1 rows overflowed"
+    else:
+        values, indices, message = [maximum, maximum, maximum, 0.], [[3, 3, 3, 3]], "estimate: 1 rows overflowed"
+    with np.errstate(over="ignore"), pytest.raises(ValueError, match=message):
+        bootstrap_median(values, [True] * 4, np.array(indices))
+
+
+def test_ratio_supports_nonbinary_denominators():
+    result = bootstrap_ratio(
+        [4., 16., 0.], [2., 4., 0.], np.array([[0, 0, 0], [1, 1, 1], [2, 2, 2]]),
+    )
+    assert result.estimate == pytest.approx(10 / 3)
+    assert result.lower == pytest.approx(2.05)
+    assert result.upper == pytest.approx(3.95)
+    assert result.dropped == 1

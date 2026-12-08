@@ -1204,3 +1204,53 @@ Next:
 - Show 4/9 source verification, Google Doc/paper, pre-commit purge and unrelated
   workspace changes remain deferred. No commits or pushes for F8; work remains
   on feature/prepare-and-validate-baseline.
+
+
+F8 test review follow-up (2026-12-07)
+
+Screenshots:
+- Fast-suite duration profile and collection review; screenshot: to add.
+  - Where: tests/unit/test_uncertainty.py and tests/test_notebooks.py; pytest terminal output.
+  - What it does: preserves all 200 median comparisons inside one test, reports
+    the failing seed, removes duplicate notebook shape/statistic-list assertions
+    implied by frame equality, and adds direct missing boundary/calculation checks.
+
+Learned:
+- F8 was committed separately as fcecfd0b before this follow-up. The user approved
+  only the 200-case loop consolidation, notebook duplicate removal, RNG reference
+  removal and missing coverage. Existing validation parametrizations, same-seed
+  repeatability, independent bootstrap behaviors and the real-data regression
+  test remain. No production code, dependencies or experiment settings changed.
+- Removed the direct default_rng reference-stream equality; same-seed equality,
+  different-seed inequality and shape checks remain. No stream snapshot was moved
+  to the slow tier. A temporary injected assertion confirmed the loop reports
+  `seed=0: injected failure`; no extra test or artifact was saved for this check.
+- Added 14 parametrized/individual cases: seven invalid-index wrapper cases, one
+  empty-wrapper population, three median value rank/dtype errors, two distinct
+  median overflow paths (draw versus original estimate), and a hand-computed
+  ratio with nonbinary denominators, partial draw dropping and percentile bounds.
+  The uncertainty file passes all 75 cases in 0.47s.
+- Profiling command, unchanged before/after:
+  `.venv/bin/python -m pytest tests -q -m 'not slow and not superslow and not integration' --strict-markers --confcutdir=. -p no:cacheprovider --durations=15`.
+  Before: **758 passed, 10 deselected in 36.46s**. After: **573 passed, 10 deselected
+  in 37.64s**. These are single-run observations, not evidence of a speedup.
+- Before's largest calls: notebook smoke with offers 17.73s; CLI 1.73s;
+  optimized-Python duplicate validation 1.48s. Remaining top-15 calls range from
+  0.35s to 0.60s. After's largest calls: same notebook 19.03s; CLI 1.74s;
+  optimized-Python validation 1.49s. The randomized median cases were absent
+  from the pre-change top 15. The notebook dominates elapsed time; consolidating
+  collection does not remove any of the 200 median computations.
+- Collection command:
+  `.venv/bin/python -m pytest tests --collect-only -qq --confcutdir=. -p no:cacheprovider`.
+  Total **768 -> 583**; fast **758 -> 573**, integration **10 -> 10**.
+  Reviewed files: uncertainty **260 -> 75**, evaluation **75 -> 75**, notebook
+  **2 -> 2**, integration pipeline **10 -> 10**. Net reduction is 199 merged
+  cases offset by 14 added cases; other test files are unchanged.
+
+- Required full-suite check: `.venv/bin/python -m pytest tests -q --confcutdir=. -p no:cacheprovider`
+  completed with **583 passed in 37.94s**. `git diff --check` passed; the project
+  diff contains only the two test files and this extension of today's entry.
+
+Next:
+- Keep the approved follow-up in its own commit after F8. No push; F9, paper/Google
+  Doc and unrelated workspace changes remain deferred. Google Doc stays TBD.
