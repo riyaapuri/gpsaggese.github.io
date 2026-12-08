@@ -1254,3 +1254,407 @@ Learned:
 Next:
 - Keep the approved follow-up in its own commit after F8. No push; F9, paper/Google
   Doc and unrelated workspace changes remain deferred. Google Doc stays TBD.
+
+
+## 2026-12-08 — F9: preliminary E1/E2 intervals and evaluate stage
+
+Date: 2026-12-08
+
+Screenshots:
+- First reviewable preliminary pooled E1/E2 summary; screenshot: to add.
+  - Where: notebooks/human_decision_evaluation.ipynb / Preliminary E1/E2 intervals (F9);
+    outputs/runs/20261208T051409003730Z-243dc5f3/summary.csv.
+  - What it does: reports point estimates, show-bootstrap percentile intervals,
+    contributing-show/accepted-show counts, dropped draws and suppression reasons
+    for pooled, series and round groups and both sensitivity samples.
+- Plotting startup profile; screenshot: to add.
+  - Where: tests/conftest.py and tests/test_notebooks.py; timed pyplot import,
+    figure creation, layout/draw and notebook cell 26.
+  - What it does: separates Matplotlib font-cache initialization from data
+    preparation and resampling without skipping plots or sharing prepared runs.
+
+Learned:
+- Read AGENTS.md, RESEARCH_PLAN.md and RESEARCH_APPROACH.md; no local
+  .claude/skills/testing.rules.md or notebook.rules.md exists. Branch listing
+  confirms feature/prepare-and-validate-baseline, starting at de882137.
+  No branch switch, commit or push. Existing untracked planning documents and
+  unrelated helpers_root/tutorial changes remain untouched.
+- F9 completes the implementation gate for Milestone 2's E1/E2 summaries and
+  show-level uncertainty. These results are preliminary and await review; the
+  paper/Google Doc components of that milestone remain deferred.
+- Added optional stages=["prepare", "evaluate"] while retaining ["prepare"].
+  The preparation artifacts and completed preparation state survive evaluation
+  failure. Evaluation is complete only after validation and all four requested
+  CSV artifacts exist. Preparation-only runs create no evaluation files.
+  Completed preparation can still be audited when evaluation has failed.
+- New evaluation outputs: decision_comparison.csv, accepted_offer_shortfalls.csv,
+  offer_ev_by_round.csv, summary.csv. The last includes sample, group_by, group,
+  statistic, n, estimate, lower, upper, dropped, reason. Empty successful reasons
+  serialize as empty CSV fields; pandas' default CSV reader displays them as NaN.
+- Reused comparison, shortfall selection, offer/EV summaries, bootstrap_ratio
+  and the existing bootstrap_e2 wrapper; no second percentile implementation.
+  One shared (2000, 291) index matrix is generated per baseline evaluation.
+  Every E1/E2 interval, group and sensitivity retains those same eligible-show
+  positions. Group nonmembers contribute zero computational weights, with NaN
+  acceptance fields; the saved shortfall table retains original never-acceptors.
+- User confirmed min_group_n counts E1 contributing shows and E2 accepted shows.
+  E1 round groups use observed offer rounds; E2 round groups use acceptance
+  rounds. Groups with n<20 keep point estimates, receive NaN intervals and reason
+  "n<min_group_n". Empty denominators count as dropped draws; all-dropped draws
+  with a defined point and sufficient n have reason "no_valid_draws".
+- excluding_flagged excludes every observation of a show if any validated offer
+  exceeds its board maximum, including an unaccepted flagged offer. Baseline
+  excludes show 4: 291 -> 290 eligible, 241 -> 240 accepted. Its bootstrap
+  intervals supersede F8's independently resampled sensitivity intervals because
+  F9 uses the same full-population matrix for both samples; point estimates agree.
+- Resolved baseline configuration: series [2.0, 3.0, 3.1], baseline_v1 policy,
+  seed 42, bootstrap_reps 2000, min_group_n 20, tol 0.000001, stages prepare/evaluate,
+  raw_path data/raw/zbw/deal-data.txt. Existing smoke.json retains 100 replicates
+  and now requests both stages with min_group_n 20; it was extended, not duplicated.
+- Reproduction: `.venv/bin/python -m src.pipelines.evaluate_humans --config configs/baseline.json`.
+  Review run above was produced by load_config/run_prepare with those exact
+  settings and saved config/manifest. Raw SHA256:
+  d51d0343c3f32e3fc2244b62e9903f62a0cfea8a5a0222ca8e702855c7e9715d.
+  Config SHA256:
+  243dc5f39eab4fae6d913b996de4e53ae7da5a070ddca3bf7bd4089298fe2e61.
+  Manifest records starting commit de882137 and dirty=true for this uncommitted F9.
+- Sample flow (rows/shows): raw 4664/424; series filter 3905/355; special-show
+  filter 3421/311; reconstruction 3410/310; usable offers 2136/291.
+  Evaluation produces 130 summary rows. Of these, 24 sparse E2 rows have
+  suppressed intervals, including 12 undefined point estimates for zero-acceptor
+  rounds. In each sample, accepted-round counts for rounds 1-4 are 0, 0, 3, 14.
+  Round 3 has 101/2000 dropped draws; its estimate remains descriptive.
+
+Preliminary pooled results (currency units for signed mean/median; proportions for rates):
+
+| Sample | Statistic | n | Estimate | Lower 2.5% | Upper 97.5% | Dropped |
+|---|---|---:|---:|---:|---:|---:|
+| all | offer_weighted_disagreement_rate | 291 | 0.132959 | 0.122534 | 0.143748 | 0 |
+| all | mean_within_show_disagreement_rate | 291 | 0.139703 | 0.129663 | 0.149984 | 0 |
+| all | signed_mean | 241 | 4975.105680 | 4154.939767 | 5833.898351 | 0 |
+| all | signed_median | 241 | 2922.000000 | 1433.000000 | 3775.250000 | 0 |
+| all | share_below_ev | 241 | 0.701245 | 0.640816 | 0.757946 | 0 |
+| excluding_flagged | offer_weighted_disagreement_rate | 290 | 0.132581 | 0.122043 | 0.143523 | 0 |
+| excluding_flagged | mean_within_show_disagreement_rate | 290 | 0.139418 | 0.129347 | 0.149672 | 0 |
+| excluding_flagged | signed_mean | 240 | 4997.445704 | 4177.276114 | 5863.780817 | 0 |
+| excluding_flagged | signed_median | 240 | 2946.000000 | 1484.000000 | 3793.875000 | 0 |
+| excluding_flagged | share_below_ev | 240 | 0.704167 | 0.643139 | 0.760520 | 0 |
+
+- Interpretation: the primary monetary estimate is the signed mean among accepted
+  shows, comparing the actual offer with the uniform remaining-prize mean under
+  a reject-all-future-offers continuation commitment. It measures expected money
+  forgone under that assumption, not realized lost winnings or exact sequential
+  regret. Risk preferences may explain accepting below EV; E1 disagreement does
+  not establish irrationality. Missing paths after Deal are not imputed.
+- Intervals assume exchangeable eligible shows and resample entire shows with
+  replacement, retaining within-show dependence and multiplicity. They are fixed
+  linear 2.5th/97.5th percentile intervals, with undefined draws omitted and counted.
+  They do not cover reconstruction error, selection, representativeness, game-rule
+  uncertainty or causal effects. Subgroup intervals are descriptive, not adjusted
+  for multiple comparisons. Source verification for flagged offers remains pending.
+- Cold Matplotlib timings: pyplot import 17.915s, first figure 0.005s, first
+  layout/draw 0.046s. The persistent cache's initial build still took 17.147s;
+  reusing it reduced import to 0.424s, figure to 0.004s and layout/draw to 0.044s.
+  conftest sets MPLBACKEND=Agg and MPLCONFIGDIR=.pytest_cache/matplotlib, already
+  gitignored. Removed per-test temporary MPLCONFIGDIR overrides. No skip-plot flag,
+  shared prepared-run fixture or tier change. Re-timed first plotting cell:
+  0.366s with offers, 0.020s without; both below the 5s threshold. Deleting the
+  cache can incur the one-time font build again.
+- Before changes, fast command:
+  `.venv/bin/python -m pytest tests -q -m 'not slow and not superslow and not integration' --strict-markers --confcutdir=. -p no:cacheprovider`:
+  **573 passed, 10 deselected in 36.34s**.
+  After, same command plus --durations=15: **598 passed, 10 deselected in 21.37s**.
+  Full required check: `.venv/bin/python -m pytest tests -q --confcutdir=. -p no:cacheprovider`:
+  **608 passed in 23.32s**. Collection: 608 total, including 100 pipeline unit
+  cases (75 before); **25 new fast cases** and no frozen real-data research values.
+  Tests cover hand-computed pooled/series/round rates, one-offer show weighting,
+  sparse/zero-acceptor groups, identical seeds, shared idx identity, whole-show
+  exclusions including rejected flagged offers, undefined/dropped draws, empty
+  populations, validation errors and failed/missing evaluation artifacts.
+- Executed the whole baseline notebook: 4.815s; its 130-row summary serializes
+  identically to the saved review-run summary.csv. The new notebook section only
+  calls src evaluation functions and displays the returned table.
+
+Next:
+- Review these preliminary E1/E2 findings and assumptions before expanding the
+  analysis. Paper, Google Doc, source verification and risk preferences remain
+  deferred. Google Doc: TBD. No further feature, commit or push in this task.
+
+
+F9 interval-reporting follow-up (2026-12-08)
+
+Screenshots:
+- Preliminary subgroup sample sizes, events and interval availability; screenshot: to add.
+  - Where: notebooks/human_decision_evaluation.ipynb / Preliminary E1/E2 intervals (F9);
+    outputs/runs/20261208T052547857448Z-243dc5f3/summary.csv.
+  - What it does: exposes each interval's sample-size basis and prevents zero/all
+    E1 disagreement events from being displayed as falsely certain intervals.
+
+Learned:
+- User refinement: E1 size is contributing shows, E2 size is accepting shows;
+  E2 round groups use acceptance rounds, and the inclusive size threshold is
+  n>=min_group_n. These behaviors were already implemented. Added explicit
+  n_shows on E1 rows, n_accepted on E2 rows and events on E1 rows; inapplicable
+  fields stay NaN. The existing n column remains for compatibility. E1 events
+  counts disagreeing observed offers, including on the show-weighted rows.
+- Added the requested E1 rule, without an additional threshold or configuration:
+  if there are zero disagreements or every offer disagrees, suppress both E1
+  intervals with reason "no variation". This does not suppress E2 intervals.
+  First precedence is "n<min_group_n" for undersized groups; then E1 "no variation";
+  existing "no_valid_draws" still covers sufficient-size, all-dropped cases.
+  Suppression changes neither point estimates nor dropped-draw accounting.
+- Other low-event groups remain visible with intervals. No blanket exception is
+  made for pooled groups: the baseline pooled groups have variation and sufficient
+  size, so all retain intervals. One shared index matrix and all earlier sample
+  definitions, including whole-show flagged exclusions, remain unchanged.
+- Reproduced baseline with the same resolved configs/baseline.json (seed 42,
+  2000 replicates, min_group_n 20, tol 0.000001, baseline_v1 series [2.0,3.0,3.1]).
+  New saved run above supersedes the earlier review run's schema and E1 round 1-2
+  intervals. All pooled estimates/intervals and E2 intervals remain unchanged.
+  Config/raw hashes are unchanged from today's initial F9 entry. The manifest
+  records both stages complete and dirty=true at starting commit de882137.
+- Across both samples, 130 rows now comprise 98 reported intervals, 24 suppressed
+  for "n<min_group_n", and 8 suppressed for "no variation". Undefined original
+  estimates remain NaN (12 rows), distinct from suppressed but defined estimates.
+  E1 round 3 has 4/291 events, estimate 0.0137457045 and a coarse preliminary
+  interval [0.0034364261, 0.0274914089]; it is not suppressed.
+
+Preliminary availability, all sample (E1 size/events apply to both weighting methods;
+E2 availability applies to signed mean, signed median and below-EV share):
+
+| Group | E1 n_shows | E1 events | E1 interval | E2 n_accepted | E2 interval |
+|---|---:|---:|---|---:|---|
+| all all | 291 | 284 | reported | 241 | reported |
+| series 2.0 | 127 | 121 | reported | 112 | reported |
+| series 3.0 | 106 | 111 | reported | 88 | reported |
+| series 3.1 | 58 | 52 | reported | 41 | reported |
+| round 1 | 291 | 0 | no variation | 0 | n<min_group_n |
+| round 2 | 291 | 0 | no variation | 0 | n<min_group_n |
+| round 3 | 291 | 4 | reported | 3 | n<min_group_n |
+| round 4 | 288 | 17 | reported | 14 | n<min_group_n |
+| round 5 | 274 | 29 | reported | 24 | reported |
+| round 6 | 250 | 51 | reported | 40 | reported |
+| round 7 | 210 | 74 | reported | 60 | reported |
+| round 8 | 150 | 69 | reported | 59 | reported |
+| round 9 | 91 | 40 | reported | 41 | reported |
+
+- Six new synthetic cases cover many eligible shows with only three acceptors,
+  the inclusive 19/20 boundary for E1 and E2, zero/all E1 events, series show-count
+  deduplication across offers, visible low-event intervals and retained estimates
+  under suppression. Boundary fixtures necessarily use 19/20 rows. No real-data
+  result was frozen in a test. Pipeline unit checks: **106 passed in 13.98s**.
+- Starting fast command:
+  `.venv/bin/python -m pytest tests -q -m 'not slow and not superslow and not integration' --strict-markers --confcutdir=. -p no:cacheprovider`:
+  **598 passed, 10 deselected in 22.66s**. After, the same command completed with
+  **604 passed, 10 deselected in 22.16s**.
+
+- Required full suite: `.venv/bin/python -m pytest tests -q --confcutdir=. -p no:cacheprovider`:
+  **614 passed in 23.49s**. `git diff --check` passed. This follow-up changes only
+  uncertainty.py, its existing pipeline test file, the existing notebook section
+  and this extension of today's progress entry; the earlier uncommitted F9 changes
+  remain in place.
+
+Next:
+- Review these preliminary subgroup results and interpretation assumptions;
+  paper, Google Doc, source verification and risk preferences remain deferred.
+  No commits or pushes.
+
+
+Reviewed baseline freeze (2026-12-08)
+
+Screenshots:
+- User-reviewed baseline and interval checks; screenshot: to add.
+  - Where: tests/integration/test_pipeline.py / test_reviewed_baseline_counts_cells_and_point_estimates
+    and test_reviewed_pooled_bootstrap_bounds.
+  - What it does: preserves the reviewed descriptive results as regression
+    checks while allowing the explicitly requested interval variability.
+
+Learned:
+- The user confirmed these values and authorized freezing them. This supersedes
+  today's earlier decision not to freeze real-data results. It does not provide
+  evidence of irrationality or a causal effect, or resolve interpretation assumptions.
+- Slow/integration freezes exact counts: 2136 offers, 291 shows, 241 accepting,
+  50 never accepting; exclusion of show 4 leaves 240 accepting / 290 eligible.
+  E1 cells are 72/1780/169/115 with 3 ties inside agree_deal and 5 inside the
+  reject-at-or-above-EV cell.
+- Point checks use relative tolerance 1e-9 and zero absolute tolerance. They use
+  full-precision values underlying the reviewed rounded figures, reproduced with
+  configs/baseline.json: always-No-Deal agreement 0.8871722846441947;
+  offer-weighted disagreement 0.13295880149812733; show-weighted disagreement
+  0.1397029945999018; signed mean 4975.105680246448 (4997.445703914142 excluding
+  show 4); median 2922; below-EV share 0.7012448132780082 (0.7041666666666667
+  excluding show 4). No unreviewed sensitivity median or extra estimand was frozen.
+- The reviewed 59.57% is the share of total positive-shortfall currency in
+  acceptance rounds 3-6, not the fraction of positive-shortfall shows. Its
+  full-precision reference is 0.5956743611371756, checked at the same tolerance.
+- Superslow/integration freezes the baseline signature seed=42/reps=2000 and
+  checks pooled signed-mean endpoints against [4154.94, 5833.90] with 3% relative
+  tolerance and no absolute tolerance. Median endpoints are only required to be
+  finite and bracket the estimate; their lumpy numerical values are not frozen.
+  No hard-coded RNG streams or additional configuration/dependencies were added.
+- Tests use the checked-in real data and existing source functions. Two cases
+  were added to the existing integration file: one slow baseline freeze and one
+  superslow bounds check. Because the file already carries the slow marker,
+  select the ordinary slow tier with `-m 'slow and not superslow'`.
+- `.venv/bin/python -m pytest tests -q -m 'slow and not superslow' --strict-markers --confcutdir=. -p no:cacheprovider`:
+  **11 passed, 605 deselected in 3.88s**.
+  `.venv/bin/python -m pytest tests -q -m superslow --strict-markers --confcutdir=. -p no:cacheprovider`:
+  **1 passed, 615 deselected in 2.58s**.
+
+- Full suite: `.venv/bin/python -m pytest tests -q --confcutdir=. -p no:cacheprovider`:
+  **616 passed in 24.35s**, including all 604 fast cases. `git diff --check` passed.
+  Only the existing integration test file and this extension of today's entry
+  changed for this freeze; the prior uncommitted F9 changes remain in place.
+
+Next:
+- Any future change to these frozen references needs a documented reason in
+  progress.md. No commit or push; paper, Google Doc, risk preferences and source
+  verification remain deferred.
+
+Audit follow-ups (same day):
+
+Screenshots:
+- screenshot: to add
+  - Where: tests/test_ev_strategy.py and tests/unit/test_{human_decisions,evaluate_humans,cleaner,build_dataset,features}.py
+  - What it does: preserves existing cases while sharing test builders and covering baseline rejection boundaries.
+
+Learned:
+- Merged the two basic EV tests into the dtype/mutation test, retaining the exact
+  40000/20000/35000 offers, 35000 EVs and [1, 0, 1] decisions alongside all prior inputs.
+- Shared fresh comparison/shortfall fixtures and evaluation-config/JSON helpers;
+  added readable parametrization IDs. AST comparison retained all 88 human-decision
+  and 45 pipeline-evaluation test functions, assertion values and parametrized inputs.
+- Added 30 cases: string show identifiers (2), cleaner boundaries (4), reconstruction
+  boundaries (6), and feature boundaries (18). Two basic EV tests merged; collection
+  is 616 -> 644 total and 604 -> 632 fast, with the same 12 slow/integration exclusions.
+- Lines before -> after: test_ev_strategy.py 138 -> 117;
+  test_human_decisions.py 1088 -> 961; test_evaluate_humans.py 786 -> 755.
+- Fast coverage configuration: --cov=src --cov-branch --cov-context=test,
+  COVERAGE_CORE=ctrace; coverage data/JSON and comparison scripts are in /tmp.
+  Covered lines 1099 -> 1108/1435; branch outcomes 353 -> 360/464;
+  combined coverage 76.46% -> 77.30%. No previously covered line or branch was lost.
+- known coverage gaps (retained code): analysis.py, load_kaggle.py, inspection CLIs, banker/lookahead paths and features.py:132,149,151; subprocess coverage remains deferred.
+- Validation: 632 fast cases passed with coverage; full suite 644 passed;
+  Ruff F checks on the six changed test modules and git diff --check passed.
+
+Next:
+- Preserve regression and planned edge cases; retain the recorded gaps without expanding this task.
+
+Independent summary and subgroup-bootstrap audit (2026-12-08)
+
+Screenshots:
+- screenshot: to add
+  - Where: outputs/runs/20261208T052547857448Z-243dc5f3/summary.csv;
+    /tmp/recompute_deal_summary.py; /tmp/spotcheck_deal_bootstrap.py;
+    /tmp/deal_bootstrap_audit_results.csv.
+  - What it does: independently recomputes point estimates/counts and selected
+    subgroup percentile intervals from the saved features, without reading or
+    importing src/evaluation. Temporary audit scripts/results are not durable
+    repository artifacts; the resolved settings and findings are recorded below.
+
+Learned:
+- User review scope: the saved-feature audit does not recheck preparation (covered
+  separately by F2 reconciliation and the user's rebuild), shared definition
+  errors, edition rules, or causal interpretation. The prior pooled-interval
+  review does not by itself verify subgroup intervals.
+- Point/count audit: 2136 saved feature rows; all 130 summary rows compared on
+  estimate, n, n_shows, n_accepted and events. No absolute difference above 1e-9;
+  NaN patterns match. EV was recomputed from remaining_board with plain pandas.
+  Exact ties recommend Deal; no duplicate show/round keys or post-Deal rows
+  occurred. A separate four-row hand calculation checked EV/zero-EV ties,
+  unequal show lengths, acceptance counts and signed shortfalls. Intervals and
+  their dropped-draw/reason fields were excluded from that point/count check.
+- Independent subgroup bootstrap command:
+  `.venv/bin/python /tmp/spotcheck_deal_bootstrap.py`.
+  Run directory: outputs/runs/20261208T052547857448Z-243dc5f3.
+  Resolved audit settings: seed=42, reps=2000, chunk=100, percentile probabilities
+  [0.025,0.975] with pandas linear interpolation, endpoint relative tolerance=0.03.
+  Settings saved in /tmp/deal_bootstrap_audit_config.json. Recomputed boards and
+  accepted gaps directly from features.csv; resampled the 291 sorted eligible
+  show IDs with replacement, retaining multiplicity and using shared draws for
+  both groups/samples. No production calculation functions were imported.
+  Group masks use acceptance round 7 or series 3.1; excluding_flagged removes
+  whole shows with any offer above the reconstructed board maximum.
+- Checked signed mean, signed median and below-EV share for both requested groups
+  in both samples: 12 intervals / 24 endpoints. All matched exactly at parsed CSV
+  precision (maximum relative difference 0), within the permitted 3%. Same saved
+  seed was used; this is an independent calculation, not a different-seed check.
+  Both samples coincide for these groups because excluded show 4 accepted in
+  round 9 and series 2.0. Rounded all-sample intervals:
+
+  | Acceptance group | n accepted | Signed mean interval | Signed median interval | Below-EV share interval |
+  |---|---:|---:|---:|---:|
+  | round 7 | 60 | [3038.89795460, 5938.52182292] | [417.5, 5098.75] | [0.634615384615, 0.857142857143] |
+  | series 3.1 | 41 | [3979.16877694, 8914.95559107] | [350, 6083.33333333] | [0.615340909091, 0.878067257945] |
+
+- Row-count finding: the saved F9 table still has 130 rows. Its two round-level
+  E1 weighting rows have identical estimates, bounds, sample/event counts,
+  dropped counts and reasons in each of 9 rounds and 2 samples: 18 redundant
+  rows. Round 1-2 E2 groups have zero acceptors but retain three statistics in
+  each sample: 12 empty rows. Removing those redundancies yields exactly
+  130 - 18 - 12 = 100 rows, or 50 per sample.
+- Patch-status evidence: today's F9 log explicitly records 130 rows; the current
+  notebook displays evaluation_tables['summary'] without filtering, and pipeline
+  evaluate_tables delegates directly to bootstrap_summary without filtering.
+  test_sparse_groups_keep_estimates_and_zero_acceptors_stay_undefined explicitly
+  expects an empty subgroup to remain in that F9 output. The earlier F7 log
+  records applying the empty-series/round omission contract to
+  summarize_shortfalls, and the notebook's F7 section states that contract.
+  That earlier fix did not carry through to the saved F9 summary. No documented
+  decision declining either proposed F9 row-removal patch was found in the
+  inspected log/history. Classify this as an unresolved F9 omission, not a
+  deliberate decline; there is no evidenced decline reason to invent.
+- Only this existing progress entry was extended in the repository. No source,
+  notebook, tests, saved runs or frozen references were changed. Full pytest was
+  not rerun for this documentation/audit-only task; independent scripts executed
+  successfully. No commit or push.
+
+Next:
+- Resolve the two F9 row-removal omissions before treating a 100-row summary as
+  the implemented output; preserve the audited 130-row run as historical evidence.
+- Preparation, shared-definition validity and other subgroup intervals remain
+  outside this audit. Google Doc: TBD; paper/source verification remain deferred.
+
+Post-F9 summary patches (2026-12-08):
+
+Screenshots:
+- screenshot: to add
+  - Where: notebooks/human_decision_evaluation.ipynb / Preliminary E1/E2 intervals (F9);
+    outputs/runs/20261208T082947583578Z-243dc5f3/summary.csv.
+  - What it does: reports one E1 rate per round, omits empty E2 acceptance-round groups,
+    and distinguishes skipped bootstrap intervals from computed, undefined draws.
+
+Learned:
+- Applied the previously omitted F9 patches. Round-level E1 keeps only the offer-weighted
+  rate: unique show/round keys imply one offer per contributing show per round, so the
+  show-weighted rate is identical. Pooled/series weighting methods remain distinct.
+- E2 acceptance-round groups with zero acceptors have no rows, including baseline rounds
+  1-2. Overall empty summaries and existing zero-acceptor series behavior remain defined.
+- Supersedes the earlier F9 compute-then-suppress behavior and preserved dropped counts:
+  n<min_group_n and E1 no-variation groups now skip bootstrap calls, retain estimates and
+  reasons, and leave bounds/dropped NaN (blank CSV fields). Computed all-dropped intervals
+  still report their actual count and no_valid_draws. Reason precedence is unchanged.
+- Reproduced configs/baseline.json with seed=42, reps=2000, min_group_n=20, tol=0.000001;
+  the shared draw matrix and resolved configuration/hash are unchanged. New run above
+  supersedes the 130-row summary contract; the prior 20261208T052547857448Z-243dc5f3 run
+  remains untouched as historical evidence. 130 - 18 duplicate E1 - 12 empty E2 = 100 rows,
+  50 per sample: 84 computed intervals and 16 suppressed rows with blank dropped.
+- /tmp/verify_dond_post_f9.py compared all columns of the 100 retained rows against the
+  prior run using exact parsed float equality, allowing only the 16 suppressed dropped
+  fields to become NaN: zero other differences, including point/count/interval/reason fields.
+- Reran /tmp/recompute_deal_summary.py against the new run: 2136 feature rows and 100
+  summary rows; zero differing point/count rows at absolute tolerance 1e-9, including NaNs.
+  Reran /tmp/spotcheck_deal_bootstrap.py: 12 intervals / 24 endpoints (round 7 and series
+  3.1, both samples), maximum relative difference 0; all within the 3% audit tolerance.
+  Scratch scripts changed only row-selection/accounting and run-path handling to accept
+  the new contract; independent point/bootstrap calculations are unchanged.
+- Regression tests require absence of redundant E1/empty-round E2 rows, blank suppressed
+  dropped, and no bootstrap calls for suppressed groups. The reviewed integration check
+  now also asserts 100 rows / 50 per sample; earlier reviewed numerical references remain.
+- Full suite: 647 passed; final targeted pipeline/integration checks: 121 passed.
+  Earlier pipeline/notebook checks: 111 passed. Ruff F and git diff --check passed;
+  no banker/analysis code changed.
+
+Next:
+- Preserve the old run; review the updated 100-row artifact. Paper/Google Doc and independent
+  source verification remain deferred; no push. Documentation condensation follows its approval.
