@@ -25,7 +25,7 @@ STAGE = "stage"
 REASON = "reason"
 CONFIG_KEYS = {
     "series", "seed", "output_dir", "stages", "tol", "sample_policy",
-    "exclude_special_show_flags", "raw_path",
+    "exclude_special_show_flags", "raw_path", "bootstrap_reps",
 }
 REQUIRED_CONFIG_KEYS = {"seed", "output_dir", "stages", "tol"}
 
@@ -44,7 +44,7 @@ def resolve_config(config: dict) -> dict:
     config = {
         "sample_policy": policy, "series": [2.0, 3.0, 3.1],
         "exclude_special_show_flags": [1, 2, 3],
-        "raw_path": "data/raw/zbw/deal-data.txt", **config,
+        "raw_path": "data/raw/zbw/deal-data.txt", "bootstrap_reps": 2000, **config,
     }
     series = config["series"]
     if (not isinstance(series, list) or not series
@@ -59,8 +59,10 @@ def resolve_config(config: dict) -> dict:
         raise ValueError("exclude_special_show_flags must match sample_policy baseline_v1: [1, 2, 3]")
     if not isinstance(config["raw_path"], str) or not config["raw_path"].strip():
         raise ValueError("raw_path must be a nonempty string")
-    if type(config["seed"]) is not int:
-        raise ValueError("seed must be an integer")
+    if type(config["seed"]) is not int or config["seed"] < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    if type(config["bootstrap_reps"]) is not int or config["bootstrap_reps"] <= 0:
+        raise ValueError("bootstrap_reps must be a positive integer")
     if not isinstance(config["output_dir"], str) or not config["output_dir"].strip():
         raise ValueError("output_dir must be a nonempty string")
     if config["stages"] != ["prepare"]:

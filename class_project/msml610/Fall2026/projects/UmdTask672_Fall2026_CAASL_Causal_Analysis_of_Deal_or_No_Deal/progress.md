@@ -1054,3 +1054,153 @@ Next:
 - Source verification for show 4/9, paper/Google Doc and the pre-commit purge remain
   deferred. No commits or branch changes. Only human_decisions.py, its unit tests,
   the existing notebook E2 section and this progress entry changed in this follow-up.
+
+Before F8 — series × acceptance-round counts (2026-12-07)
+
+Screenshots:
+- Accepted-show counts cross-tabulated by series and acceptance round, for all
+  shows and excluding flagged show 4; screenshot: to add.
+  - Where: notebooks/human_decision_evaluation.ipynb / E2 / Series × acceptance-round counts.
+  - What it does: displays sample composition using pandas crosstab on F7's
+    existing per-show frame. It changes no production function or sample rule.
+
+Learned:
+- Adopted wording: "The expected-value gap at acceptance is concentrated among
+  shows that accept in rounds 3–6." These are different selected groups, not
+  evidence that waiting changes a contestant's outcome or that a factor causes
+  earlier acceptance. Rounds 3 and 4 (3 and 14 acceptors) are descriptive only.
+  The signed mean remains the headline monetary estimand. Positive-part means
+  cannot be interpreted as net losses.
+- The user requested a notebook-only composition table with no function change;
+  the pandas count display is a narrow exception to src-only notebook calculations.
+  No src function, dependency or configuration changed. Zeros are counts of absent
+  accepted shows, not zero-filled individual monetary gaps.
+
+| Sample | Series | Round 3 | Round 4 | Round 5 | Round 6 | Round 7 | Round 8 | Round 9 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| all | 2.0 | 0 | 9 | 11 | 17 | 31 | 31 | 13 |
+| all | 3.0 | 1 | 5 | 9 | 20 | 19 | 17 | 17 |
+| all | 3.1 | 2 | 0 | 4 | 3 | 10 | 11 | 11 |
+| excluding_flagged | 2.0 | 0 | 9 | 11 | 17 | 31 | 31 | 12 |
+| excluding_flagged | 3.0 | 1 | 5 | 9 | 20 | 19 | 17 | 17 |
+| excluding_flagged | 3.1 | 2 | 0 | 4 | 3 | 10 | 11 | 11 |
+
+- In each sample, **18/21 cells are below 20**, including two zero cells. Only
+  series 2.0 / rounds 7 and 8 (31 each) and series 3.0 / round 6 (20) meet F9's
+  planned min_group_n=20 size rule. Meeting that count rule alone does not guarantee
+  a reliable interval; no intervals were computed or enabled here.
+- Marginal all-sample counts are unchanged: rounds 5–9 have 24, 40, 60, 59, 41
+  acceptors, and series totals are 112, 88, 41. In excluding_flagged, round 9 is
+  40 and series 2.0 is 111; the remaining marginals are unchanged. Both samples
+  meet the planned size threshold for rounds 5–9 and all three series.
+- Extended the existing notebook smoke test, with offers and without offers, to
+  check axis names, pooled count reconciliation (3/2 in the synthetic sensitivity
+  samples), the synthetic cell counts, and the empty table. No new test cases.
+  Fast suite before and after: **491 passed, 9 deselected**. Command:
+  `.venv/bin/python -m pytest tests -q -m 'not slow and not superslow and not integration' --strict-markers --confcutdir=.`.
+- Executed the complete notebook with configs/baseline.json, MPLBACKEND=Agg.
+  Counts sum to **241 accepted / 240 excluding_flagged**, and the temporary
+  preparation directory was removed. Existing E2 monetary results are unchanged.
+
+Next:
+- F8/F9 remain unimplemented. Apply configured min_group_n=20 when implementing
+  F9; do not infer interval eligibility for sparse series × round cells from
+  the larger marginal counts. Keep early-round results descriptive.
+- No commit or push for this notebook addition. Existing planning documents and
+  unrelated workspace changes remain untouched.
+
+F8 — show-level bootstrap engines and pooled E2 wrapper (2026-12-07)
+
+Screenshots:
+- Pooled E2 estimates and percentile intervals; screenshot: to add.
+  - Where: notebooks/human_decision_evaluation.ipynb / F8 pooled E2 show-bootstrap uncertainty.
+  - What it does: calls make_indices and bootstrap_e2 from src, using the saved
+    configuration and the complete F7 eligible-show frame. No calculation logic
+    was added to the notebook's new section beyond the empty-population branch.
+
+Learned:
+- Added src/evaluation/uncertainty.py: make_indices(n_shows, reps, seed),
+  bootstrap_ratio(num, den, idx), bootstrap_median(values, mask, idx), and the
+  user-approved bootstrap_e2(sf, idx, tol=TOL) wrapper. BootstrapResult is an
+  immutable NamedTuple with fields estimate, lower, upper, dropped. Estimates
+  are original-sample statistics, never averages of the bootstrap draws.
+- Indices use a local np.random.default_rng(seed), with replacement and exactly
+  n_shows positions per draw. Paired methods can reuse the same idx without
+  mutation; columns/positions must refer to the same eligible-show order.
+  An index matrix must match the frame length; a physically filtered sensitivity
+  frame needs matching indices. No new paired-difference statistic was implemented.
+- Fixed percentile method: linear 2.5th/97.5th percentiles of valid draws. Ratios
+  count zero-denominator draws as dropped; medians count draws with no masked
+  accepting shows. All-dropped cases return NaN bounds with dropped=reps, even
+  when the original statistic is defined. Undefined original statistics stay NaN.
+- E2 wrapper validates the original F7 frame once, validates shared indices once,
+  and calls aggregation kernels without repeating full input validation per
+  statistic or draw. It returns only signed_mean, signed_median, share_below_ev
+  as three DataFrame rows. F9 must reuse this wrapper rather than duplicate E2.
+- Arrays cover ALL **291 eligible shows**, not only 241 acceptors. The signed-mean
+  numerator uses np.where(accepted, signed_shortfall, 0), denominator accepted;
+  NaN * 0 is deliberately avoided. Those computational zeros do not replace
+  undefined never-acceptor shortfalls in the source table. Median uses the accepted
+  mask and original values. Below-EV share uses the existing F7 tolerance flag.
+- Median draws use show multiplicity counts, original values sorted once, and
+  cumulative counts to locate both middle observations; even counts average
+  those two values exactly as np.median. No per-draw sorting or show expansion.
+- Calculations, index validation and index dtype conversion are chunked over
+  replicates, with a fixed temporary-array element budget. The required shared
+  index matrix still occupies O(B*n) storage. Ratio time is O(B*n); median time
+  O(n log n+B*n); temporary working space O(C*n+B). Chunk size does not change
+  results and is not an experimental parameter. No new dependency or artifact.
+- bootstrap_reps is now a validated config/signature key: **2000 baseline**, **100
+  smoke**, resolved default **2000** for older/minimal configs. Invalid counts and
+  unknown/misspelled keys raise; saved config contains the resolved value. Seeds
+  must be nonnegative integers, as required by default_rng. This key is already
+  implemented for F8 and must not be independently reintroduced by F9.
+- The CLI still runs preparation only; adding bootstrap_reps changes configuration
+  hashes but not feature values, samples, stage counts or artifact names. F9's
+  evaluate stage and group eligibility rule are not implemented here.
+- Zero eligible shows raise in make_indices; notebook skips F8 for that empty
+  population. Eligible all-never-accepting shows are retained, yielding undefined
+  E2 estimates/bounds and dropped=reps for all three statistics.
+
+| Preliminary pooled E2 statistic | Estimate | Percentile lower (2.5%) | Percentile upper (97.5%) | Dropped |
+|---|---:|---:|---:|---:|
+| signed mean (currency units) | 4975.105680 | 4154.939767 | 5833.898351 | 0 |
+| signed median (currency units) | 2922.000000 | 1433.000000 | 3775.250000 | 0 |
+| share below EV (fraction) | 0.701245 | 0.640816 | 0.757946 | 0 |
+
+- Baseline configuration uses seed **42**, **2000** replicates; idx shape
+  **(2000, 291)**. Acceptor counts range from **218 to 261** across those draws,
+  confirming that the denominator varies. Original statistics remain F7's
+  values. The entire baseline notebook ran and its temporary preparation folder
+  was removed; indices and result tables remain in memory, not extra run files.
+- Interpretation remains conditional on the eligible sample and the stated
+  uniform remaining-prize benchmark. Show-resampling intervals describe sampling
+  variation under exchangeable-show assumptions; they do not resolve selection,
+  reconstruction error, risk preferences, realized winnings, or causal effects.
+  No E1/group intervals or claims about the effect of waiting were introduced.
+- Tests include immutable fields, identity indices reproducing original statistics,
+  repeated shows counted twice, local seeded determinism, one-show degenerate
+  intervals, zero-denominator/empty-mask and all-dropped cases, varied acceptance
+  denominators, chunk equivalence, readonly unsigned indices, shared paired indices,
+  input validation and overflow rejection. **200 random small cases** compare
+  every per-draw median and its resulting interval exactly against brute-force
+  np.median on explicitly resampled values, covering even/odd counts and ties.
+- Wrapper tests check one validation call, the original F7 estimates, all-never
+  populations and excluding_flagged frames. New real-data integration compares
+  all three wrapper estimates with F7 for both all and excluding_flagged frames;
+  interval endpoints are not frozen. Notebook smoke checks only F8 shape,
+  deterministic recomputation and the empty-population branch, not fixed endpoints.
+- Fast suite before: **491 passed, 9 deselected**. After: **758 passed, 10 deselected**
+  (**267 new fast cases**). Command:
+  `.venv/bin/python -m pytest tests -q -m 'not slow and not superslow and not integration' --strict-markers --confcutdir=.`.
+  Integration tier: **10 passed, 758 deselected** (**1 new integration case**), using
+  `.venv/bin/python -m pytest tests -q -m integration --strict-markers --confcutdir=.`.
+  Both tiers cover **768 collected cases**. git diff --check passed.
+
+Next:
+- F8 is complete. F9 should call bootstrap_e2 with shared aligned indices and add
+  its evaluate stage, E1/group intervals and configured minimum-group size rule.
+  The 2000-draw pooled intervals are preliminary; smoke's 100 draws test execution.
+- Show 4/9 source verification, Google Doc/paper, pre-commit purge and unrelated
+  workspace changes remain deferred. No commits or pushes for F8; work remains
+  on feature/prepare-and-validate-baseline.

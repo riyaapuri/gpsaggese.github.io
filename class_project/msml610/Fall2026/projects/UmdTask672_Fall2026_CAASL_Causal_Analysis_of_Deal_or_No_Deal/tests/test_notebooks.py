@@ -57,6 +57,29 @@ def test_human_decision_notebook_smoke(tmp_path, monkeypatch, has_offers):
     pooled_shortfalls = shortfall_summary.loc[shortfall_summary["group_by"].eq("all")]
     assert pooled_shortfalls["n"].tolist() == ([3, 2] if has_offers else [0, 0])
     assert pooled_shortfalls["never_accepting_shows"].eq(0).all()
+    if has_offers:
+        from src.evaluation.uncertainty import bootstrap_e2, make_indices
+
+        assert namespace["e2_uncertainty"].shape == (3, 5)
+        assert namespace["e2_uncertainty"]["statistic"].tolist() == ["signed_mean", "signed_median", "share_below_ev"]
+        pd.testing.assert_frame_equal(
+            namespace["e2_uncertainty"],
+            bootstrap_e2(sf, make_indices(len(sf), config["bootstrap_reps"], config["seed"]), tol=config["tol"]),
+        )
+    else:
+        assert namespace["e2_uncertainty"] is None
+        assert namespace["e2_bootstrap_indices"] is None
+    counts_all = namespace["acceptance_counts_all"]
+    counts_unflagged = namespace["acceptance_counts_excluding_flagged"]
+    assert counts_all.index.name == "series_id"
+    assert counts_all.columns.name == "round"
+    assert counts_all.to_numpy().sum() == (3 if has_offers else 0)
+    assert counts_unflagged.to_numpy().sum() == (2 if has_offers else 0)
+    if has_offers:
+        assert counts_all.loc[2., 1.] == 3
+        assert counts_unflagged.loc[2., 1.] == 2
+    else:
+        assert counts_all.empty and counts_unflagged.empty
     assert len(namespace["shortfall_histogram"].axes) == 1
     assert len(namespace["shortfall_round_figure"].axes) == 1
     cell_ids = [cell["id"] for cell in notebook["cells"]]

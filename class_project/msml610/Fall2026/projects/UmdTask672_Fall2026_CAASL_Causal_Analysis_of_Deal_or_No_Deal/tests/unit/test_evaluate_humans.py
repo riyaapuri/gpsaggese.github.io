@@ -20,7 +20,7 @@ def prepare_config(tmp_path):
         "series": [2.0, 3.0, 3.1], "seed": 42,
         "sample_policy": "baseline_v1", "exclude_special_show_flags": [1, 2, 3],
         "raw_path": str(tmp_path / "data/raw/zbw/deal-data.txt"),
-        "output_dir": str(tmp_path / "runs"), "stages": ["prepare"], "tol": 1e-6,
+        "output_dir": str(tmp_path / "runs"), "stages": ["prepare"], "tol": 1e-6, "bootstrap_reps": 2000,
     }
 
 
@@ -86,6 +86,13 @@ def test_prepare_counts_and_exclusions_reconcile(prepare_config, prepare_raw):
     ("series", ["2.0"], "series"),
     ("series", [float("nan")], "series"),
     ("series", [float("inf")], "series"),
+    ("bootstrap_rep", 100, "Unknown config keys"),
+    ("bootstrap_reps", 0, "bootstrap_reps"),
+    ("bootstrap_reps", -1, "bootstrap_reps"),
+    ("bootstrap_reps", True, "bootstrap_reps"),
+    ("bootstrap_reps", 2., "bootstrap_reps"),
+    ("bootstrap_reps", None, "bootstrap_reps"),
+    ("seed", -1, "seed"),
     ("seed", True, "seed"),
     ("seed", 42., "seed"),
     ("output_dir", 42, "output_dir"),
@@ -387,7 +394,7 @@ def test_saved_config_contains_fully_resolved_defaults(prepare_config, prepare_r
     loaded = load_config(path)
     assert loaded == {
         **supplied, "sample_policy": "baseline_v1", "series": [2.0, 3.0, 3.1],
-        "exclude_special_show_flags": [1, 2, 3], "raw_path": "data/raw/zbw/deal-data.txt",
+        "exclude_special_show_flags": [1, 2, 3], "raw_path": "data/raw/zbw/deal-data.txt", "bootstrap_reps": 2000,
     }
     original = json.loads(json.dumps(supplied))
     first = run_prepare(supplied, prepare_raw)
