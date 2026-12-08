@@ -138,3 +138,18 @@ def test_baseline_v1_preserves_feature_table_and_sample_ids(prepared_baseline, p
     expected = expected.assign(offer_above_board_max=expected["bank_offer"] > expected["board_max"])
     assert (prepared_baseline / "features.csv").read_text() == expected.to_csv(index=False)
     assert (prepared_baseline / "sample_ids.csv").read_text() == expected[["show_id", "round"]].to_csv(index=False)
+
+
+def test_e2_bootstrap_estimates_match_f7_on_real_eligible_shows(pipeline_stages):
+    from src.evaluation.human_decisions import accepted_offer_shortfalls, summarize_shortfalls
+    from src.evaluation.uncertainty import bootstrap_e2, make_indices
+
+    sf = accepted_offer_shortfalls(pipeline_stages[-1])
+    for frame in (sf, sf.loc[~sf.offer_above_board_max.fillna(False)]):
+        result = bootstrap_e2(frame, make_indices(len(frame), 100, 42)).set_index("statistic")
+        expected = summarize_shortfalls(frame).query('sample == "all" and group_by == "all"').iloc[0]
+        np.testing.assert_allclose(
+            result.loc[["signed_mean", "signed_median", "share_below_ev"], "estimate"],
+            expected[["signed_mean", "signed_median", "share_below_ev"]].to_numpy(dtype=float),
+            rtol=0, atol=1e-6,
+        )

@@ -4,5 +4,6 @@
   "seed": 42,
   "output_dir": "outputs/runs",
   "stages": ["prepare"],
-  "tol": 0.000001
+  "tol": 0.000001,
+  "bootstrap_reps": 2000
 }
